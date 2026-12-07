@@ -107,6 +107,21 @@ pub fn st_select() -> lipgloss.Style {
   lipgloss.NewStyle().Reverse(true)
 }
 
+/// 검색어 매치. 밑줄이라 색이 꺼져도 보인다 (0029).
+pub fn st_match() -> lipgloss.Style {
+  lipgloss
+    .NewStyle()
+    .Foreground(shim.Adaptive("232", "232"))
+    .Background(shim.Adaptive("222", "179"))
+    .Underline(true)
+}
+
+/// 지금 매치 줄의 검색어. 주황 글자를 반전해 주황 바탕이 되고,
+/// 색이 꺼져도 반전 + 굵게라 밑줄만 있는 다른 매치와 구분된다 (0029).
+pub fn st_match_cur() -> lipgloss.Style {
+  fg("166", "208").Bold(true).Reverse(true)
+}
+
 /// 사용자 프롬프트 블록의 바탕 (표식 › 가 함께 붙는다)
 pub fn st_prompt() -> lipgloss.Style {
   lipgloss.NewStyle().Background(shim.Adaptive("255", "235"))

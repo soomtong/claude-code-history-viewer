@@ -3,6 +3,7 @@
 import "go:charm.land/bubbletea/v2"
 import "go:charm.land/glamour/v2"
 import "go:charm.land/lipgloss/v2"
+import "go:strings"
 
 import "model"
 import "session"
@@ -401,9 +402,16 @@ impl App {
     let bar = self.scrollbar(rows.length())
     let sel = self.selection()
     let y0 = self.vp.YOffset()
+    let q = strings.ToLower(self.search())
+    let cur = self.current_match_line()
     let mut out = Slice.new<string>()
     for (i, r) in rows.enumerate() {
-      let row = sel.map_or(r, |s| highlight_row(r, s, y0 + i))
+      let found = if q == "" {
+        r
+      } else {
+        highlight_matches(r, q, y0 + i == cur)
+      }
+      let row = sel.map_or(found, |s| highlight_row(found, s, y0 + i))
       out = out.append(" " + row + " " + bar[i])
     }
     out.join("\n")

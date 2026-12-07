@@ -180,3 +180,46 @@ fn status_expires() {
   let _ = app.Update(shim.Key("j"))
   assert app.status_gen == gen
 }
+
+#[test("검색 하이라이트: 대소문자 무시, 여러 번, 한글 폭으로 열 범위를 구한다")]
+fn search_match_cols() {
+  assert match_cols("Hello hello", "hello").equals([(0, 5), (6, 11)])
+  assert match_cols("안녕 world 안녕", "안녕").equals([(0, 4), (11, 15)])
+  assert match_cols("aaaa", "aa").equals([(0, 2), (2, 4)])
+  assert match_cols("nothing here", "zzz").is_empty()
+  assert match_cols("anything", "").is_empty()
+}
+
+#[test("검색 하이라이트: 이미 칠해진 줄(코드 블록 바탕)에서도 매치만 다시 칠하고 앞뒤 색은 남긴다")]
+fn search_paint_keeps_colors() {
+  let style = st_select()
+  let row = "\u{1b}[48;5;236mfn greet() {\u{1b}[m"
+  let out = paint_cols(row, match_cols(ansi.Strip(row), "greet"), style)
+  assert ansi.Strip(out) == "fn greet() {"
+  assert out.contains("\u{1b}[7mgreet")
+  // 매치 뒤 조각은 원래 바탕을 다시 연다
+  let tail = out.split("greet")[1]
+  assert tail.contains("\u{1b}[48;5;236m")
+  // 매치가 없으면 그대로
+  assert paint_cols(row, [], style) == row
+}
+
+#[test("검색 하이라이트: 대화 화면에 매치가 칠해지고, 지우면 사라진다")]
+fn search_highlights_screen() {
+  let root = make_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = new_app(opts(root))
+  let _ = app.Update(shim.WindowSize(80, 20))
+  press(&app, ["enter"])
+  press(&app, ["/", "g", "r", "e", "e", "t", "enter"])
+  assert app.current_match_line() == app.matches()[app.match_idx()]
+  let lit = app.body_view()
+  // 지금 매치 줄은 st_match_cur(반전), 나머지 매치는 st_match 로 칠한다
+  assert lit.contains(st_match_cur().Render("greet"))
+  press(&app, ["esc"])
+  let plain = app.body_view()
+  assert !plain.contains(st_match_cur().Render("greet"))
+  assert ansi.Strip(plain) == ansi.Strip(lit)
+}
