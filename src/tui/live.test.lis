@@ -88,7 +88,7 @@ fn list_updates() {
   let _ = os.WriteFile(p, (user_line(9) + "\n").bytes(), 0o644)
   let _ = app.Update(FilesChanged { paths: [p] })
   assert app.sessions.length() == 3
-  // 선택은 기존 세션에 유지되고, 새 세션은 mtime 최신이라 맨 앞
+  // 선택은 기존 세션에 유지되고, 새 세션은 마지막 메시지가 최신이라 맨 앞
   assert app.sessions[0].title == "live prompt 9"
   let _ = os.Remove(p)
   let _ = app.Update(FilesChanged { paths: [p] })

@@ -4,6 +4,8 @@ import "go:github.com/soomtong/claude-code-history-viewer/shim"
 import "go:os"
 import "go:time"
 
+import "model"
+
 /// 로컬 시간대 기준 시각 (묶음/표시는 로컬 날짜로 판단한다)
 fn at(y: int, mo: int, d: int, h: int, mi: int) -> time.Time {
   time.Date(y, mo as time.Month, d, h, mi, 0, 0, time.Local)
@@ -24,6 +26,21 @@ fn grouping() {
   assert short_time(ts(2026, 10, 24, 9, 5), now) == "09:05"
   assert short_time(ts(2026, 9, 2, 10, 0), now) == "09-02 10:00"
   assert short_time(ts(2025, 12, 31, 10, 0), now) == "2025-12-31"
+}
+
+#[test("목록 시각은 대화 화면 끝 시각과 같은 마지막 메시지 시각, 없으면 mtime")]
+fn list_time_matches_conversation() {
+  let last = ts(2026, 10, 24, 1, 57)
+  let s = model.Session {
+    updated: last,
+    mtime: at(2026, 10, 24, 10, 28).Unix(),
+    ..,
+  }
+  assert list_time(s) == last
+  assert short_time(list_time(s), at(2026, 10, 24, 15, 0)) == "01:57"
+  let only_file = model.Session { mtime: at(2026, 10, 24, 10, 28).Unix(), .. }
+  assert short_time(list_time(only_file), at(2026, 10, 24, 15, 0)) == "10:28"
+  assert list_time(model.Session { .. }) == ""
 }
 
 #[test("시간 구분선은 5분 이상 비었을 때만, 날짜가 바뀌면 날짜 포함")]

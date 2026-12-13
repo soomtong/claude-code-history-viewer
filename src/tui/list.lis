@@ -115,10 +115,11 @@ pub fn session_meta(s: model.Session, all_mode: bool) -> string {
   parts.join(" · ")
 }
 
-/// 목록의 정렬 기준(파일 수정 시각)을 RFC3339 로. 묶음과 표시 시각을 정렬과 맞춘다.
-/// 제목 변경처럼 메시지 없이 파일만 바뀌어도 순서와 묶음이 어긋나지 않는다.
+/// 목록의 정렬 기준(session.activity_time)을 RFC3339 로. 묶음과 표시 시각을 정렬과 맞춘다.
+/// 마지막 메시지 시각이라 대화 화면 머리줄의 끝 시각과 같다.
 pub fn list_time(s: model.Session) -> string {
-  if s.mtime <= 0 { return s.updated }
+  if s.updated != "" { return s.updated }
+  if s.mtime <= 0 { return "" }
   time.Unix(s.mtime, 0).Format(time.RFC3339)
 }
 

@@ -6,6 +6,7 @@ import "go:path/filepath"
 import "go:regexp"
 import "go:slices"
 import "go:strings"
+import "go:time"
 
 import "model"
 
@@ -188,7 +189,7 @@ pub fn load_meta(path: string) -> Result<model.Session, error> {
   Ok(build_session(path, info.Size(), info.ModTime().Unix(), &conv))
 }
 
-/// 여러 디렉터리의 세션 메타를 병렬로 모아 mtime 최신순으로 돌려준다.
+/// 여러 디렉터리의 세션 메타를 병렬로 모아 마지막 메시지 최신순으로 돌려준다.
 pub fn list_sessions(dirs: Slice<string>) -> mut Slice<model.Session> {
   let mut paths: Slice<string> = []
   for d in dirs {
@@ -218,8 +219,17 @@ pub fn list_sessions(dirs: Slice<string>) -> mut Slice<model.Session> {
   out
 }
 
+/// 세션의 마지막 활동 시각 (unix 초). 대화 화면과 같은 기준인 마지막 메시지 시각을 쓰고,
+/// 메시지가 없으면 파일 mtime. 제목 변경처럼 메시지 없이 파일만 바뀐 경우는 순서에 영향이 없다.
+pub fn activity_time(s: model.Session) -> int64 {
+  time.Parse(time.RFC3339, s.updated).map_or(s.mtime, |t| t.Unix())
+}
+
 pub fn sort_sessions(sessions: mut Slice<model.Session>) {
-  slices.SortStableFunc(sessions, |a, b| cmp.Compare(b.mtime, a.mtime))
+  slices.SortStableFunc(sessions, |a, b| {
+    let c = cmp.Compare(activity_time(b), activity_time(a))
+    if c != 0 { c } else { cmp.Compare(b.mtime, a.mtime) }
+  })
 }
 
 pub struct FeedResult {

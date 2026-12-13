@@ -67,7 +67,7 @@ fn scopes() {
   assert project_dirs(root, "/work/demo-app", Scope.All).length() == 2
 }
 
-#[test("목록은 세션 파일만, mtime 최신순")]
+#[test("목록은 세션 파일만, 마지막 메시지 최신순 (mtime 무관)")]
 fn lists_sessions() {
   let root = make_tree()
   defer {
@@ -75,10 +75,11 @@ fn lists_sessions() {
   }
   let all = list_sessions(project_dirs(root, "/", Scope.All))
   assert all.length() == 2
-  assert all[0].id == SID_B
-  assert all[1].id == SID_A
-  assert all[1].title == "My greet session"
-  assert all[1].cwd == "/work/demo-app"
+  // SID_B 파일이 더 최근에 수정됐어도 마지막 메시지는 SID_A 가 더 최근
+  assert all[0].id == SID_A
+  assert all[1].id == SID_B
+  assert all[0].title == "My greet session"
+  assert all[0].cwd == "/work/demo-app"
   let Some(p) = find_session(root, SID_A) else {
     assert false
     return

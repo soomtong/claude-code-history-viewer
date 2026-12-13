@@ -137,7 +137,7 @@ fn list_filter_fields() {
   }
   assert app.rows.length() == 1
   press(&app, ["esc", "/"])
-  for r in "2026-02-01".split("") {
+  for r in "2026-01-01".split("") {
     press(&app, [r])
   }
   assert app.rows.length() == 1
