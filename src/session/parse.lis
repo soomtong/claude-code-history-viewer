@@ -36,7 +36,42 @@ struct RawEvent {
   #[json("continuedInSessionId")]
   continued_in: Option<string>,
   message: Option<RawMessage>,
+  #[json("pluginRow")]
+  plugin_row: Option<RawPluginRow>,
 }
+
+/// 플러그인이 남긴 system 줄의 `pluginRow`. data 모양은 플러그인마다 달라 나중에 푼다.
+#[json]
+struct RawPluginRow {
+  plugin: Option<string>,
+  name: Option<string>,
+  data: json.RawMessage,
+}
+
+/// cc-plugin-btw 의 `state:kept` data: key "chat" 의 value 가 지금까지의 곁질문 전체다 (0031).
+#[json]
+struct RawBtwState {
+  key: Option<string>,
+  id: Option<string>,
+  value: Option<Slice<RawBtwEntry>>,
+}
+
+#[json]
+struct RawBtwEntry {
+  question: Option<string>,
+  answer: Option<string>,
+  calls: Option<Slice<RawBtwCall>>,
+}
+
+#[json]
+struct RawBtwCall {
+  tool: Option<string>,
+  about: Option<string>,
+  #[json("isError")]
+  is_error: Option<bool>,
+}
+
+const BTW_PLUGIN = "cc-plugin-btw"
 
 #[json]
 struct RawBlock {
@@ -393,6 +428,7 @@ pub struct Conversation {
   pub updated: string,
   pub prompt_count: int,
   pub continued_in: Option<string>,
+  btw_seen: mut Map<string, int>, // btw 대화 id 별로 이미 블록으로 만든 곁질문 수
 }
 
 pub fn new_conversation(meta_only: bool) -> mut Conversation {
@@ -403,6 +439,7 @@ pub fn new_conversation(meta_only: bool) -> mut Conversation {
     meta_only,
     unknown_types: Map.new<string, int>(),
     unknown_blocks: Map.new<string, int>(),
+    btw_seen: Map.new<string, int>(),
     ..,
   }
 }
@@ -465,6 +502,13 @@ impl Conversation {
         return
       },
       "user" | "assistant" => (),
+      "system" => {
+        if ev.is_sidechain.unwrap_or(false) { return }
+        if let Some(row) = ev.plugin_row {
+          self.add_btw(ev.uuid.unwrap_or(""), ev.timestamp.unwrap_or(""), row)
+        }
+        return
+      },
       other => {
         if !known_type(other) {
           self.unknown_types[other] = self.unknown_types[other] + 1
@@ -494,6 +538,55 @@ impl Conversation {
       let id = msg.id.unwrap_or(uuid)
       self.add_assistant(id, ts, msg.content)
     }
+  }
+
+  /// cc-plugin-btw 의 `state:kept` 줄에서 처음 보는 곁질문만 `Block.Btw` 로 만든다 (0031).
+  /// value 는 그 btw 대화의 누적 목록이라 앞서 본 만큼은 건너뛴다. 프롬프트로 세지 않는다.
+  fn add_btw(self: mut Ref<Self>, uuid: string, ts: string, row: RawPluginRow) {
+    if row.plugin.unwrap_or("") != BTW_PLUGIN { return }
+    if row.name.unwrap_or("") != "state:kept" { return }
+    if (row.data as Slice<byte>).length() == 0 { return }
+    let mut st = RawBtwState { .. }
+    if let Err(_) = json.Unmarshal(row.data as Slice<byte>, &st) { return }
+    if st.key.unwrap_or("") != "chat" { return }
+    let id = st.id.unwrap_or("")
+    let entries = st.value.unwrap_or([])
+    let seen = self.btw_seen[id]
+    // 목록이 줄었으면 새 대화로 보고 처음부터 담는다
+    let start = if entries.length() < seen { 0 } else { seen }
+    self.btw_seen[id] = entries.length()
+    if start >= entries.length() { return }
+    if ts != "" {
+      if self.started == "" { self.started = ts }
+      self.updated = ts
+    }
+    if self.meta_only { return }
+    let mut blocks = Slice.new<model.Block>()
+    for e in entries[start..] {
+      let calls = e.calls
+        .unwrap_or([])
+        .map(|c| model.BtwCall {
+          tool: c.tool.unwrap_or(""),
+          about: c.about.unwrap_or(""),
+          is_error: c.is_error.unwrap_or(false),
+        })
+      blocks = blocks.append(
+        model.Block.Btw {
+          question: strings.TrimSpace(e.question.unwrap_or("")),
+          answer: strings.TrimSpace(e.answer.unwrap_or("")),
+          calls,
+        },
+      )
+    }
+    self.messages = self.messages.append(
+      model.Message {
+        id: uuid,
+        role: model.Role.User,
+        time: ts,
+        is_prompt: false,
+        blocks,
+      },
+    )
   }
 
   /// 압축 요약 줄은 프롬프트가 아니다: 수, 첫 프롬프트에서 빠지고 `Block.Compact` 하나로 남는다 (0023).

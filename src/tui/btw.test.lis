@@ -1,0 +1,51 @@
+import "go:github.com/charmbracelet/x/ansi"
+import "go:github.com/soomtong/claude-code-history-viewer/shim"
+import "go:os"
+import "go:path/filepath"
+import "go:time"
+
+import "session"
+
+fn open_btw(root: string) -> mut App {
+  put(
+    "btw.jsonl",
+    filepath.Join(
+      root,
+      session.encode_path("/work/btw"),
+      "55555555-6666-4777-8888-999999999999.jsonl",
+    ),
+    time.Hour,
+  )
+  let mut o = opts(root)
+  o.cwd = "/work/btw"
+  let mut app = new_app(o)
+  let _ = app.Update(shim.WindowSize(120, 200))
+  press(&app, ["enter"])
+  app
+}
+
+#[test("btw 곁질문: ◇ btw · 질문 머리 아래 답을 보이고, 도구 호출은 x 로 켠다")]
+fn btw_rendered() {
+  let root = os.MkdirTemp("", "cci-btw-").unwrap_or("/nonexistent")
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = open_btw(root)
+  let s = ansi.Strip(app.frame())
+  assert s.contains("◇ btw · checked_div 는 왜 없지?")
+  assert s.contains("결정 당시 범위에서 빠졌을 뿐입니다.")
+  assert s.contains("◇ btw · 그럼 checked_rem 도?")
+  assert s.contains("같이 넣는 게 자연스럽습니다.")
+  // 같은 질문이 두 번 나오지 않는다 (누적 기록)
+  assert s.split("checked_div 는 왜 없지?").length() == 2
+  assert !s.contains("● Bash rg -n checked_")
+  assert s.contains("Prompts 2")
+  assert app.spans().filter(|sp| sp.prompt).length() == 2
+  press(&app, ["x"])
+  let tools = ansi.Strip(app.frame())
+  assert tools.contains("● Bash rg -n checked_ src/core.cy")
+  assert tools.contains("● Read docs/overflow.md ✗")
+  // 본 대화 흐름 밖이라 User 필터에서는 빠진다
+  press(&app, ["r"])
+  assert !ansi.Strip(app.frame()).contains("◇ btw")
+}

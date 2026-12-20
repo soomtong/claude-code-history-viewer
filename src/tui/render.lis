@@ -78,6 +78,8 @@ pub fn is_visible(msg: model.Message, t: Toggles, role: RoleFilter) -> bool {
     model.Block.Teammate { .. } => role == RoleFilter.All,
     // 압축 요약도 사람 글이 아니라 전체(All)에서만 보인다 (0023)
     model.Block.Compact(_) => role == RoleFilter.All,
+    // btw 곁질문은 본 대화 흐름 밖이라 전체(All)에서만 보인다 (0031)
+    model.Block.Btw { .. } => role == RoleFilter.All,
     _ => false,
   })
 }
@@ -307,7 +309,50 @@ fn render_block(
       t.expand,
     )),
     model.Block.Compact(body) => Some(render_compact(body, width, t.expand)),
+    model.Block.Btw { question, answer, calls } => Some(render_btw(
+      question,
+      answer,
+      calls,
+      width,
+      t,
+      md,
+    )),
   }
+}
+
+/// btw 곁질문 (0031): 머리 `◇ btw · 질문`(길면 두 칸 들여 이어 감), x 를 켜면 부른 도구들,
+/// 그 아래 답을 마크다운으로. 답은 접지 않는다: 곁질문의 쓸모가 답이라서.
+fn render_btw(
+  question: string,
+  answer: string,
+  calls: Slice<model.BtwCall>,
+  width: int,
+  t: Toggles,
+  md: Option<Ref<glamour.TermRenderer>>,
+) -> string {
+  let c = st_btw()
+  let label = c.Render("◇") + " " + c.Bold(true).Render("btw") +
+  st_faint().Render(" · ")
+  let q = if question == "" { "(빈 질문)" } else { question }
+  let qlines = wrap(strings.ReplaceAll(q, "\t", "  "), width - 8 - TIME_ROOM).split(
+    "\n",
+  )
+  let mut parts = [label + qlines[0]]
+  for l in qlines[1..] {
+    parts = parts.append("  " + l)
+  }
+  if t.tools {
+    for call in calls {
+      let line = clip(
+        f"  ● {call.tool} {strings.Join(strings.Fields(call.about), " ")}",
+        width - 2,
+      )
+      let err = if call.is_error { st_error().Render(" ✗") } else { "" }
+      parts = parts.append(st_tool().Render(line) + err)
+    }
+  }
+  if answer != "" { parts = parts.append(render_markdown(answer, width, md)) }
+  parts.join("\n")
 }
 
 /// 압축 요약 (0023): 기본은 한 줄 `↻ Context compacted · 첫 줄  (+N lines, e)`, 펼치면(e) 아래에 본문.
@@ -405,7 +450,7 @@ pub fn render_message(
   }
   if parts.is_empty() { return st_faint().Render("  (빈 메시지)") }
   let body = parts.join("\n")
-  if msg.role == model.Role.Assistant || msg.has_teammate() || msg.has_compact() {
+  if msg.role == model.Role.Assistant || msg.has_teammate() || msg.has_compact() || msg.has_btw() {
     return with_time(body, at, width)
   }
   body
@@ -415,7 +460,8 @@ pub fn render_message(
 pub fn attaches_to_previous(msg: model.Message) -> bool {
   msg.role == model.Role.User && !msg.is_prompt && !msg.has_text() &&
   !msg.has_teammate() &&
-  !msg.has_compact()
+  !msg.has_compact() &&
+  !msg.has_btw()
 }
 
 /// 문자열의 줄 수

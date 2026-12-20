@@ -29,6 +29,13 @@ pub struct CodeChange {
   pub edits: Slice<EditPair>, // Edit, MultiEdit 의 치환 목록
 }
 
+/// `/btw` 곁질문 답을 찾으며 부른 도구 한 번 (docs/decisions/0031).
+pub struct BtwCall {
+  pub tool: string,
+  pub about: string,
+  pub is_error: bool,
+}
+
 pub enum Block {
   Text(string),
   Thinking(string),
@@ -41,6 +48,8 @@ pub enum Block {
   Teammate { id: string, color: string, summary: string, body: string },
   /// 컨텍스트 압축 뒤 Claude Code 가 넣는 요약(`isCompactSummary`) 본문 (docs/decisions/0023)
   Compact(string),
+  /// `/btw` 곁질문과 답 (cc-plugin-btw 가 남긴 system 줄, docs/decisions/0031)
+  Btw { question: string, answer: string, calls: Slice<BtwCall> },
   /// 알 수 없는 블록 type
   Unknown(string),
 }
@@ -82,6 +91,14 @@ impl Message {
   pub fn has_compact(self) -> bool {
     self.blocks.any(|b| match b {
       Block.Compact(_) => true,
+      _ => false,
+    })
+  }
+
+  /// btw 곁질문 블록이 있는지
+  pub fn has_btw(self) -> bool {
+    self.blocks.any(|b| match b {
+      Block.Btw { .. } => true,
       _ => false,
     })
   }

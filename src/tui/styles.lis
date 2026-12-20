@@ -63,6 +63,11 @@ pub fn st_thinking() -> lipgloss.Style {
   fg("243", "245").Italic(true)
 }
 
+/// btw 곁질문 표식과 머리 (0031)
+pub fn st_btw() -> lipgloss.Style {
+  fg("91", "141")
+}
+
 pub fn st_tool() -> lipgloss.Style {
   fg("30", "109")
 }

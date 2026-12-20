@@ -175,3 +175,39 @@ fn paste_prompt_title() {
   assert conv.first_prompt == "Password:\n26+1 records in"
   assert conv.messages[0].text() == "Password:\n26+1 records in"
 }
+
+#[test("btw 곁질문(cc-plugin-btw state:kept)은 누적 목록에서 새 항목만 Block.Btw 로 남고 프롬프트가 아니다")]
+fn btw_side_questions() {
+  let conv = load("btw.jsonl")
+  assert conv.prompt_count == 2
+  assert conv.first_prompt == "정수 넘침을 정리해 줘"
+  let btws = conv.messages.filter(|m| m.has_btw())
+  assert btws.length() == 2
+  assert !btws[0].is_prompt
+  assert btws[0].time == "2026-04-04T10:01:00.000Z"
+  let model.Block.Btw { question, answer, calls } = btws[0].blocks[0] else {
+    assert false
+    return
+  }
+  assert question == "checked_div 는 왜 없지?"
+  assert answer.starts_with("결정 당시 범위에서 빠졌을 뿐입니다.")
+  assert calls.length() == 2
+  assert calls[0].tool == "Bash"
+  assert calls[1].is_error
+  // 두 번째 기록은 앞서 본 첫 항목을 건너뛰고 새 질문만 담는다
+  assert btws[1].blocks.length() == 1
+  let model.Block.Btw { question: q2, .. } = btws[1].blocks[0] else {
+    assert false
+    return
+  }
+  assert q2 == "그럼 checked_rem 도?"
+}
+
+#[test("btw 줄도 마지막 활동 시각에 들어가고 meta_only 집계와 맞는다")]
+fn btw_meta() -> Result<(), error> {
+  let s = load_meta(fixture("btw.jsonl"))?
+  assert s.prompt_count == 2
+  assert s.msg_count == 4
+  assert s.updated == "2026-04-04T10:03:05.000Z"
+  Ok(())
+}
