@@ -173,6 +173,8 @@ impl App {
     let mut agent_lines = Slice.new<AgentLine>()
     for (k, s) in spans.enumerate() {
       for (at, use_id) in agent_lines_in(pieces[k], messages[s.msg]) {
+        // 자신을 부른 띠는 열 곳이 없으므로 클릭과 스크롤바 표시에서 뺀다
+        if use_id != "" && use_id == c.own_use_id { continue }
         agent_lines = agent_lines.append(
           AgentLine { line: s.start + at, use_id },
         )

@@ -33,6 +33,7 @@ pub struct ConvView {
   announced_next: string,
   pub agents: Slice<model.SubAgent>, // 시작 순서, 번호는 1 부터 (0032)
   agents_sig: string,
+  own_use_id: string, // 이 대화를 부른 도구 호출 id (세션이면 "")
   pub agent_lines: Slice<AgentLine>, // 본문에서 서브에이전트 띠가 놓인 줄
   pub sel: Option<Selection>, // 본문 드래그 선택 (0028)
 }
@@ -47,6 +48,7 @@ fn load_conv(s: model.Session, follow: bool) -> Result<mut Ref<ConvView>, error>
   let agents = agents_of(s.path, conv.messages)
   let mut view = ConvView {
     agents,
+    own_use_id: session.agent_use_id(s.path),
     agents_sig: agents_sig(agents, time.Now().Unix()),
     agent_lines: [],
     session: s,

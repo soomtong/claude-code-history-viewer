@@ -31,6 +31,7 @@ fn agent_state(a: model.SubAgent, now: int64) -> model.AgentState {
 fn state_text(s: model.AgentState) -> string {
   match s {
     model.AgentState.Missing => "- no record",
+    model.AgentState.Current => "◂ this agent",
     model.AgentState.Running => "● running",
     model.AgentState.Idle => "○ idle",
     model.AgentState.Done => "✓ done",
@@ -70,7 +71,8 @@ fn agent_lines_in(piece: string, m: model.Message) -> Slice<(int, string)> {
 }
 
 /// 대화에 속한 서브에이전트. 세션이면 디렉터리 전체(중첩, 연결 정보 없는 것 포함),
-/// 서브에이전트 대화면 그 대화가 직접 부른 것만.
+/// 서브에이전트 대화면 그 대화가 직접 부른 것만. fork 는 부모 대화를 이어받아
+/// 자신을 부른 호출도 담고 있으므로 자기 자신은 뺀다.
 fn agents_of(
   path: string,
   messages: Slice<model.Message>,
@@ -83,7 +85,9 @@ fn agents_of(
       called[c.use_id] = true
     }
   }
-  all.filter(|a| a.use_id != "" && called.get(a.use_id).is_some())
+  all.filter(
+    |a| a.path != path && a.use_id != "" && called.get(a.use_id).is_some(),
+  )
 }
 
 /// 띠의 모양을 정하는 값들. 같으면 다시 그리지 않는다.
@@ -113,10 +117,16 @@ impl App {
   fn resolve_agents(self: Ref<Self>, m: model.Message) -> model.Message {
     if m.agent_calls().is_empty() { return m }
     let agents = self.agents()
+    let own = self.open.map_or("", |c| c.own_use_id)
     let now = time.Now().Unix()
     let blocks = m.blocks.map(|b| {
       let model.Block.Agent(c) = b else {
         return b
+      }
+      if own != "" && c.use_id == own {
+        return model.Block.Agent(
+          model.AgentCall { state: model.AgentState.Current, ..c },
+        )
       }
       for (i, a) in agents.enumerate() {
         if a.use_id == "" || a.use_id != c.use_id { continue }

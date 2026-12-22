@@ -68,6 +68,12 @@ pub fn agent_description(path: string) -> string {
   one_line(read_agent_meta(path).description.unwrap_or(""), 80)
 }
 
+/// 이 서브에이전트를 부른 도구 호출 id. 세션이거나 기록이 없으면 "".
+pub fn agent_use_id(path: string) -> string {
+  if !is_agent_path(path) { return "" }
+  read_agent_meta(path).use_id.unwrap_or("")
+}
+
 /// 파일에서 처음 나오는 시각. 보통 첫 줄에 있다.
 fn first_timestamp(path: string) -> string {
   let Ok(file) = os.Open(path) else {

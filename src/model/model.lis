@@ -41,6 +41,8 @@ pub enum AgentState {
   /// 대화 파일을 찾지 못함
   #[default]
   Missing,
+  /// 지금 보고 있는 서브에이전트 자신 (fork 는 자신을 부른 호출을 이어받는다)
+  Current,
   Running,
   /// 끝났다는 기록 없이 멈춤
   Idle,

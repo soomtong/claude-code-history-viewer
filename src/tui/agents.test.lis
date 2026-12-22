@@ -270,3 +270,31 @@ fn agent_paths() {
   assert session.root_session_id(sub) == SID_G
   assert session.root_session_id(main) == SID_G
 }
+
+#[test("fork 는 자신을 부른 호출을 담고 있어도 목록에 자신이 없고 esc 한 번에 부모로 돌아온다")]
+fn agent_fork_self() {
+  let root = temp_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = open_agents(root)
+  put_agent(
+    root,
+    "agent-one",
+    call_line("s0", "01:00", true, "tu-1", "Review limits") +
+    say_line("s1", "01:01", true, "이어서 하라"),
+    meta_text("tu-1", "Review limits", 1),
+  )
+  app.vp.SetYOffset(app.agent_lines()[0].line)
+  press(&app, ["a", "enter"])
+  assert app.in_agent()
+  let s = shown(&app)
+  assert s.contains("◂ this agent")
+  assert !s.contains("◈ Subagents")
+  assert app.agents().is_empty()
+  assert app.agent_lines().is_empty()
+  press(&app, ["a", "enter"])
+  assert app.parents.length() == 1
+  press(&app, ["esc"])
+  assert app.current().id == SID_G
+}
