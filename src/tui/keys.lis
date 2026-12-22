@@ -11,6 +11,8 @@ pub enum Mode {
   Search,
   /// 도움말 모달. top 은 상자 안 스크롤 위치
   Help { top: int },
+  /// 서브에이전트 목록 모달 (a)
+  Agents { cursor: int },
   /// 삭제 확인 모달
   ConfirmDelete(session.DeletePlan),
   /// 제목 변경 입력창

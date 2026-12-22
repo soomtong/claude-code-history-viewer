@@ -84,6 +84,7 @@ fn help_sections() -> Slice<HelpSection> {
         hk("e", "접힌 블록 펼치기"),
         hk("P", "디버그 표시"),
         hk("F", "follow (새 메시지)"),
+        hk("a", "서브에이전트"),
         hk("o", "이어진 세션 열기"),
         hk("R", "제목 변경"),
         hk("D", "삭제"),
@@ -101,7 +102,7 @@ fn help_sections() -> Slice<HelpSection> {
         hk("✻", "thinking"),
         hk("⋯", "메타"),
         hk("⇠", "팀원 메시지 (e 로 펼침)"),
-        hk("◆", "스크롤바의 프롬프트 위치"),
+        hk("◆ ◈", "프롬프트 / 서브에이전트"),
       ],
     },
   ]

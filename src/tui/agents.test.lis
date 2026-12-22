@@ -1,0 +1,272 @@
+import "go:github.com/charmbracelet/x/ansi"
+import "go:github.com/soomtong/claude-code-history-viewer/shim"
+import "go:os"
+import "go:path/filepath"
+import "go:strings"
+
+import "session"
+
+const SID_G = "77777777-6666-4777-8888-999999999999"
+
+fn put_text(path: string, text: string) {
+  let _ = os.MkdirAll(filepath.Dir(path), 0o755)
+  let _ = os.WriteFile(path, text.bytes(), 0o644)
+}
+
+/// 틀의 $이름 자리를 값으로 채운다
+fn fill_in(template: string, pairs: Slice<(string, string)>) -> string {
+  let mut out = template
+  for (k, v) in pairs {
+    out = strings.ReplaceAll(out, "$" + k, v)
+  }
+  out
+}
+
+fn line_of(
+  kind: string,
+  id: string,
+  at: string,
+  side: bool,
+  message: string,
+) -> string {
+  let t = "{'type':'$kind','uuid':'$id','timestamp':'2026-05-01T10:$atZ','isSidechain':$side,'cwd':'/work/ag','message':$message}"
+  let flag = if side { "true" } else { "false" }
+  let q = strings.ReplaceAll(t, "'", "\"")
+  fill_in(q, [
+    ("kind", kind),
+    ("id", id),
+    ("at", at),
+    ("side", flag),
+    ("message", message),
+  ]) +
+  "\n"
+}
+
+fn say_line(id: string, at: string, side: bool, text: string) -> string {
+  let m = strings.ReplaceAll("{'role':'user','content':'$text'}", "'", "\"")
+  line_of("user", id, at, side, fill_in(m, [("text", text)]))
+}
+
+fn text_line(id: string, at: string, side: bool, text: string) -> string {
+  let m = strings.ReplaceAll(
+    "{'id':'m-$id','role':'assistant','content':[{'type':'text','text':'$text'}]}",
+    "'",
+    "\"",
+  )
+  line_of("assistant", id, at, side, fill_in(m, [("id", id), ("text", text)]))
+}
+
+fn call_line(
+  id: string,
+  at: string,
+  side: bool,
+  use_id: string,
+  desc: string,
+) -> string {
+  let m = strings.ReplaceAll(
+    "{'id':'m-$id','role':'assistant','content':[{'type':'tool_use','id':'$use','name':'Agent','input':{'description':'$desc','subagent_type':'Explore','prompt':'p'}}]}",
+    "'",
+    "\"",
+  )
+  line_of(
+    "assistant",
+    id,
+    at,
+    side,
+    fill_in(m, [("id", id), ("use", use_id), ("desc", desc)]),
+  )
+}
+
+fn meta_text(use_id: string, desc: string, depth: int) -> string {
+  let m = strings.ReplaceAll(
+    "{'agentType':'Explore','description':'$desc','toolUseId':'$use','spawnDepth':$depth,'model':'fable','finished':true}",
+    "'",
+    "\"",
+  )
+  fill_in(m, [("desc", desc), ("use", use_id), ("depth", f"{depth}")])
+}
+
+fn main_path(root: string) -> string {
+  filepath.Join(root, session.encode_path("/work/ag"), SID_G + ".jsonl")
+}
+
+fn put_agent(root: string, name: string, lines: string, meta: string) {
+  let base = filepath.Join(session.agents_dir(main_path(root)), name)
+  put_text(base + ".jsonl", lines)
+  if meta != "" { put_text(base + ".meta.json", meta) }
+}
+
+/// 세션 하나: 호출 둘(하나는 기록 없음), 파일 셋(직접, 중첩, meta 없음)
+fn open_agents(root: string) -> mut App {
+  let filler = strings.Repeat("줄\\n\\n", 30)
+  put_text(
+    main_path(root),
+    say_line("u1", "00:00", false, "검토해 줘") +
+    text_line("a0", "00:30", false, filler) +
+    call_line("a1", "01:00", false, "tu-1", "Review limits") +
+    call_line("a2", "02:00", false, "tu-gone", "Lost one") +
+    text_line("a3", "09:00", false, filler),
+  )
+  put_agent(
+    root,
+    "agent-one",
+    say_line("s1", "01:01", true, "한도를 검토하라") +
+    call_line("s2", "01:02", true, "tu-2", "Nested look") +
+    text_line("s3", "01:03", true, "하위 검토 결과"),
+    meta_text("tu-1", "Review limits", 1),
+  )
+  put_agent(
+    root,
+    "agent-two",
+    say_line("n1", "01:05", true, "더 보라") +
+    text_line("n2", "01:06", true, "중첩 결과"),
+    meta_text("tu-2", "Nested look", 2),
+  )
+  put_agent(root, "agent-raw", say_line("r1", "05:00", true, "기록만"), "")
+  let mut o = opts(root)
+  o.cwd = "/work/ag"
+  let mut app = new_app(o)
+  let _ = app.Update(shim.WindowSize(110, 30))
+  press(&app, ["enter"])
+  app
+}
+
+fn temp_root() -> string {
+  os.MkdirTemp("", "cci-agents-").unwrap_or("/nonexistent")
+}
+
+fn shown(app: mut Ref<App>) -> string {
+  ansi.Strip(app.frame())
+}
+
+#[test("서브에이전트 띠: 도구 토글이 꺼져 있어도 본문, 헤더, 스크롤바, 하단에 보인다")]
+fn agent_marks() {
+  let root = temp_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = open_agents(root)
+  assert !app.toggles.tools
+  let s = shown(&app)
+  assert s.contains("◈ Subagents 3")
+  assert s.contains("Subagents a")
+  assert app.agent_lines().length() == 2
+  let bar = s.split("\n").filter(|l| l.ends_with("◈"))
+  assert bar.length() > 0
+  app.vp.SetYOffset(app.agent_lines()[0].line)
+  let at = shown(&app)
+  assert at.contains("◈ SUBAGENT 1  Review limits  Explore · fable")
+  assert at.contains("✓ done")
+  // 호출만 있는 메시지는 띠의 오른쪽 끝에 시각이 붙는다
+  let band = at.split("\n").find(|l| l.contains("SUBAGENT 1")).unwrap_or("")
+  assert band.contains("✓ done  " + fmt_time("2026-05-01T10:01:00Z", false))
+  assert at.contains("◈ SUBAGENT  Lost one")
+  assert at.contains("- no record")
+}
+
+#[test("a 로 목록을 열어 하위 대화로 들어가고, 중첩을 지나 esc 로 보던 위치에 돌아온다")]
+fn agent_enter_and_back() {
+  let root = temp_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = open_agents(root)
+  let line = app.agent_lines()[0].line
+  app.vp.SetYOffset(line)
+  let y = app.vp.YOffset()
+  press(&app, ["a"])
+  let modal = shown(&app)
+  assert modal.contains("1. Review limits")
+  assert modal.contains("↳ Nested look")
+  assert modal.contains("3. agent-raw")
+  press(&app, ["enter"])
+  assert app.in_agent()
+  let child = shown(&app)
+  assert child.contains("◈ Subagent › Review limits")
+  assert child.contains("한도를 검토하라")
+  assert child.contains("하위 검토 결과")
+  // 하위 대화에서는 직접 부른 것만 센다
+  assert app.agents().length() == 1
+  press(&app, ["D"])
+  assert app.delete_plan().is_none()
+  press(&app, ["R"])
+  assert app.renaming().is_none()
+  press(&app, ["a", "enter"])
+  assert shown(&app).contains("중첩 결과")
+  assert app.parents.length() == 2
+  press(&app, ["esc"])
+  assert shown(&app).contains("하위 검토 결과")
+  press(&app, ["esc"])
+  assert app.current().id == SID_G
+  assert app.vp.YOffset() == y
+  assert app.screen == Screen.Conv
+  press(&app, ["esc"])
+  assert app.screen == Screen.List
+}
+
+#[test("띠를 클릭하면 열리고, 기록이 없는 띠와 보통 줄은 열리지 않는다")]
+fn agent_click() {
+  let root = temp_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = open_agents(root)
+  app.opts.mouse = true
+  app.vp.SetYOffset(app.agent_lines()[0].line - 2)
+  let y = CONV_HEADER_ROWS + app.agent_lines()[0].line - app.vp.YOffset()
+  let gone = CONV_HEADER_ROWS + app.agent_lines()[1].line - app.vp.YOffset()
+  let _ = app.Update(shim.Click(5, y + 1))
+  let _ = app.Update(shim.Release(5, y + 1))
+  assert !app.in_agent()
+  let _ = app.Update(shim.Click(5, gone))
+  let _ = app.Update(shim.Release(5, gone))
+  assert !app.in_agent()
+  assert app.status.contains("No record")
+  let _ = app.Update(shim.Click(5, y))
+  let _ = app.Update(shim.Release(5, y))
+  assert app.in_agent()
+}
+
+#[test("감시: 새로 생긴 서브에이전트가 띠에 연결되고, 하위 대화를 보는 동안 쌓인 부모 줄도 돌아오면 보인다")]
+fn agent_live() {
+  let root = temp_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  let mut app = open_agents(root)
+  let dir = session.agents_dir(main_path(root))
+  assert app.watch_dirs().contains(dir)
+  put_agent(
+    root,
+    "agent-late",
+    say_line("l1", "02:01", true, "늦게"),
+    meta_text("tu-gone", "Lost one", 1),
+  )
+  let _ = app.Update(
+    FilesChanged { paths: [filepath.Join(dir, "agent-late.jsonl")] },
+  )
+  assert app.agents().length() == 4
+  app.vp.SetYOffset(app.agent_lines()[0].line)
+  assert !shown(&app).contains("no record")
+  press(&app, ["a", "enter"])
+  assert app.in_agent()
+  let before = os.ReadFile(main_path(root)).unwrap_or([]) as string
+  put_text(
+    main_path(root),
+    before + text_line("a9", "10:00", false, "부모의 새 글"),
+  )
+  press(&app, ["esc"])
+  press(&app, ["G"])
+  assert shown(&app).contains("부모의 새 글")
+}
+
+#[test("서브에이전트 경로 판별과 resume id")]
+fn agent_paths() {
+  let main = "/p/x/" + SID_G + ".jsonl"
+  let sub = "/p/x/" + SID_G + "/subagents/agent-a1.jsonl"
+  assert session.is_agent_path(sub)
+  assert !session.is_agent_path(main)
+  assert session.agents_dir(main) == session.agents_dir(sub)
+  assert session.root_session_id(sub) == SID_G
+  assert session.root_session_id(main) == SID_G
+}

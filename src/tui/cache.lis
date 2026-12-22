@@ -91,7 +91,13 @@ impl App {
     want_full: bool,
   ) -> (string, bool) {
     let compact = self.narrow()
-    let key = cache_key(i, m, width, self.toggles, compact)
+    let m = self.resolve_agents(m)
+    // 서브에이전트 띠는 번호와 상태가 바뀌므로 키에 넣는다
+    let states = m
+      .agent_calls()
+      .map(|a| f"{a.no}{state_text(a.state)}|")
+      .join("")
+    let key = states + cache_key(i, m, width, self.toggles, compact)
     if let Some(r) = self.cache.get(key) { return (r, true) }
     if !needs_markdown(m) || self.md.is_none() || want_full {
       let r = render_message(m, width, self.toggles, compact, self.md)
@@ -164,6 +170,15 @@ impl App {
     }
     c.sel = remap_selection(c.spans, spans, c.sel)
     c.spans = spans
+    let mut agent_lines = Slice.new<AgentLine>()
+    for (k, s) in spans.enumerate() {
+      for (at, use_id) in agent_lines_in(pieces[k], messages[s.msg]) {
+        agent_lines = agent_lines.append(
+          AgentLine { line: s.start + at, use_id },
+        )
+      }
+    }
+    c.agent_lines = agent_lines
     if pieces.is_empty() {
       c.sel = None
       c.content = ""

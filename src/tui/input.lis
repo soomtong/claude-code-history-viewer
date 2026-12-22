@@ -49,7 +49,10 @@ impl App {
           }
         }
       },
-      Mode.Normal | Mode.Help { .. } | Mode.ConfirmDelete(_) => (),
+      Mode.Normal |
+      Mode.Help { .. } |
+      Mode.Agents { .. } |
+      Mode.ConfirmDelete(_) => (),
     }
     cmd
   }

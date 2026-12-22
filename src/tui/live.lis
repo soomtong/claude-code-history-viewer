@@ -26,6 +26,8 @@ impl App {
     if let Some(c) = self.open {
       let d = filepath.Dir(c.session.path)
       if !dirs.contains(d) { dirs = dirs.append(d) }
+      let sub = session.agents_dir(c.session.path)
+      if !c.agents.is_empty() && !dirs.contains(sub) { dirs = dirs.append(sub) }
     }
     dirs
   }
@@ -38,8 +40,10 @@ impl App {
     // update_meta 가 sessions 순서를 바꾸면 rows/cursor 가 다른 세션을 가리키므로 먼저 기억해 둔다
     let keep = self.selected().map_or("", |s| s.id)
     let mut list_changed = false
+    let mut agents_changed = false
     for p in paths {
       if self.has_conv() && p == self.current().path { self.refresh_conv() }
+      if self.touches_agents(p) { agents_changed = true }
       if self.dirs.contains(filepath.Dir(p)) && session.is_session_file(
         filepath.Base(p),
       ) {
@@ -47,6 +51,7 @@ impl App {
         list_changed = true
       }
     }
+    if agents_changed { self.refresh_agents() }
     if list_changed {
       session.sort_sessions(self.sessions)
       self.apply_filter()

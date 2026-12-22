@@ -21,6 +21,7 @@ impl App {
     if dir == 0 || self.too_small() { return }
     match self.mode {
       Mode.Help { top } => self.scroll_help(top, dir * WHEEL_LINES),
+      Mode.Agents { cursor } => self.move_agent(cursor, dir),
       Mode.ConfirmDelete(_) | Mode.Rename(_) => (),
       Mode.Normal | Mode.Filter | Mode.Search => match self.screen {
         Screen.List => self.move_cursor(dir),
@@ -37,10 +38,11 @@ impl App {
     let (usable, select_only) = match self.mode {
       Mode.Normal => (true, false),
       Mode.Filter => (true, true),
-      Mode.Search | Mode.Help { .. } | Mode.ConfirmDelete(_) | Mode.Rename(_) => (
-        false,
-        false,
-      ),
+      Mode.Search |
+      Mode.Help { .. } |
+      Mode.Agents { .. } |
+      Mode.ConfirmDelete(_) |
+      Mode.Rename(_) => (false, false),
     }
     if !usable { return }
     if self.screen == Screen.Conv {

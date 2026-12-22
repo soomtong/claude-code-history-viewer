@@ -180,13 +180,19 @@ pub fn load_meta(path: string) -> Result<model.Session, error> {
   let file = os.Open(path)?
   defer file.Close()
   let mut conv = new_conversation(true)
+  conv.sidechain = is_agent_path(path)
   let mut scanner = bufio.NewScanner(file)
   // 한 줄이 1MB 를 넘는 경우가 있어 상한을 64MB 로 둔다. 초과 시 그 지점까지의 메타만 쓴다.
   scanner.Buffer(Slice.make<byte>(64 * 1024), 64 * 1024 * 1024)
   while scanner.Scan() {
     conv.add_line(scanner.Text())
   }
-  Ok(build_session(path, info.Size(), info.ModTime().Unix(), &conv))
+  let s = build_session(path, info.Size(), info.ModTime().Unix(), &conv)
+  if conv.sidechain {
+    let title = agent_description(path)
+    if title != "" { return Ok(model.Session { title, ..s }) }
+  }
+  Ok(s)
 }
 
 /// 여러 디렉터리의 세션 메타를 병렬로 모아 마지막 메시지 최신순으로 돌려준다.
@@ -243,7 +249,11 @@ pub fn feed(
   tail: mut Ref<Tail>,
 ) -> Result<FeedResult, error> {
   let read = tail.read_lines()?
-  if read.reset { conv.* = new_conversation(conv.meta_only) }
+  if read.reset {
+    let sidechain = conv.sidechain
+    conv.* = new_conversation(conv.meta_only)
+    conv.sidechain = sidechain
+  }
   for line in read.lines {
     conv.add_line(line)
   }

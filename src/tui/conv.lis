@@ -4,6 +4,7 @@ import "go:charm.land/bubbletea/v2"
 import "go:charm.land/glamour/v2"
 import "go:charm.land/lipgloss/v2"
 import "go:strings"
+import "go:time"
 
 import "model"
 import "session"
@@ -30,16 +31,24 @@ pub struct ConvView {
   pub follow: bool,
   pub new_count: int,
   announced_next: string,
+  pub agents: Slice<model.SubAgent>, // 시작 순서, 번호는 1 부터 (0032)
+  agents_sig: string,
+  pub agent_lines: Slice<AgentLine>, // 본문에서 서브에이전트 띠가 놓인 줄
   pub sel: Option<Selection>, // 본문 드래그 선택 (0028)
 }
 
 /// 세션 파일을 읽어 대화 상태를 만든다. 읽기에 실패하면 아무것도 바뀌지 않는다.
 fn load_conv(s: model.Session, follow: bool) -> Result<mut Ref<ConvView>, error> {
   let mut conv = session.new_conversation(false)
+  conv.sidechain = session.is_agent_path(s.path)
   let mut tail = session.new_tail(s.path)
   let _ = session.feed(&conv, &tail)?
   let announced_next = conv.continued_in.unwrap_or("")
+  let agents = agents_of(s.path, conv.messages)
   let mut view = ConvView {
+    agents,
+    agents_sig: agents_sig(agents, time.Now().Unix()),
+    agent_lines: [],
     session: s,
     conv,
     tail,
@@ -132,6 +141,7 @@ impl App {
       },
     }
     self.open = Some(view)
+    self.parents = []
     self.screen = Screen.Conv
     self.mode = Mode.Normal
     self.status = ""
@@ -145,6 +155,10 @@ impl App {
   /// 대화 화면에서 목록 순서대로 옆 세션을 연다 (0019).
   /// delta -1 은 위(더 최근), 1 은 아래(더 예전). 목록은 지금 범위와 필터 그대로다.
   fn open_adjacent(self: mut Ref<Self>, delta: int) {
+    if self.in_agent() {
+      self.notify("Subagent view: go back first (esc)")
+      return
+    }
     if self.sessions.is_empty() { self.reload_list() }
     let mut at = -1
     for (i, r) in self.rows.enumerate() {
@@ -176,7 +190,9 @@ impl App {
     self.notify(f"Session {next + 1}/{self.rows.length()}")
   }
 
+  /// 서브에이전트 대화면 부모 대화로, 아니면 목록으로
   fn back_to_list(self: mut Ref<Self>) {
+    if self.back_to_parent() { return }
     self.screen = Screen.List
     if self.sessions.is_empty() { self.reload_list() }
     self.select_id(self.current().id)
@@ -226,7 +242,8 @@ impl App {
       "H" => self.open_adjacent(-1),
       "L" => self.open_adjacent(1),
       "y" => return self.copy_selection(),
-      "Y" => self.copy_resume(self.current().id),
+      "Y" => self.copy_resume(session.root_session_id(self.current().path)),
+      "a" => self.ask_agents(),
       "F" => self.toggle_follow(),
       "o" => self.open_continued(),
       "r" => {
@@ -249,8 +266,15 @@ impl App {
         self.toggles.expand = !self.toggles.expand
         self.view_changed(on_off("Expand folded blocks", self.toggles.expand))
       },
-      "D" => self.ask_delete(self.current(), true),
-      "R" => self.ask_rename(self.current()),
+      "D" | "R" => {
+        if self.in_agent() {
+          self.notify("Not available in a subagent view")
+        } else if k == "D" {
+          self.ask_delete(self.current(), true)
+        } else {
+          self.ask_rename(self.current())
+        }
+      },
       "P" => {
         self.toggles.debug = !self.toggles.debug
         self.view_changed(on_off(
@@ -342,8 +366,14 @@ impl App {
     let mut out = Slice.new<string>()
     if self.conv_header_rows() > 0 {
       let base = st_bar()
-      let crumbs = over(st_faint(), base).Render("Session › ") +
-      over(st_title(), base).Render(self.current().title)
+      let place = if self.in_agent() {
+        over(st_faint(), base).Render("Session › ") +
+        over(st_agent(), base).Render("◈ Subagent") +
+        over(st_faint(), base).Render(" › ")
+      } else {
+        over(st_faint(), base).Render("Session › ")
+      }
+      let crumbs = place + over(st_title(), base).Render(self.current().title)
       let msgs = self.messages()
       let range = msgs
         .get(0)
@@ -352,7 +382,7 @@ impl App {
       let flags = self.flag_text()
       let right = if flags == "" { "" } else { st_faint().Render(flags + " ") }
       out = out.append(fit(
-        st_faint().Render(" " + self.conv_meta()),
+        self.agent_count() + st_faint().Render(" " + self.conv_meta()),
         right,
         self.width,
         lipgloss.NewStyle(),
@@ -368,13 +398,18 @@ impl App {
     } else if search != "" {
       [[hint("Match", "n N"), hint("Clear", "esc")], [hint("Help", "?")]]
     } else {
-      [
+      let back = if self.parents.is_empty() { "list" } else { "back" }
+      let mut keys = Slice.new<Slice<Hint>>()
+      if !self.agents().is_empty() {
+        keys = keys.append([hint("Subagents", "a")])
+      }
+      keys.append(
         [
           label("Move"),
           hint("prompt", "{ }"),
           hint("message", "[ ]"),
           hint("session", "H L"),
-          hint("list", "h"),
+          hint(back, "h"),
         ],
         [
           hint("Search", "/"),
@@ -384,7 +419,7 @@ impl App {
           mnemonic("c", "ode"),
         ],
         [hint("Help", "?")],
-      ]
+      )
     }
     out = out.append(footer(
       self.status,
@@ -417,7 +452,7 @@ impl App {
     out.join("\n")
   }
 
-  /// 스크롤바: 손잡이 ┃, 길 │, 프롬프트 위치 ◆. 내용이 한 화면에 들어오면 비운다.
+  /// 스크롤바: 손잡이 ┃, 길 │, 프롬프트 위치 ◆, 서브에이전트 위치 ◈. 내용이 한 화면에 들어오면 비운다.
   fn scrollbar(self: Ref<Self>, h: int) -> Slice<string> {
     let mut cells = Slice.new<string>()
     let total = self.vp.TotalLineCount()
@@ -434,20 +469,35 @@ impl App {
     for s in self.spans() {
       if s.prompt { marks[min(s.start * h / total, h - 1)] = true }
     }
+    let mut agent_marks = Slice.new<bool>()
+    for _ in 0..h {
+      agent_marks = agent_marks.append(false)
+    }
+    for l in self.agent_lines() {
+      agent_marks[min(l.line * h / total, h - 1)] = true
+    }
     let len = max(h * h / total, 1)
     // 맨 위면 0, 맨 아래면 h - len 에 닿도록 남은 칸에 비례해 놓는다
     let start = min(self.vp.YOffset() * (h - len) / (total - h), h - len)
     for i in 0..h {
-      let cell = if marks[i] {
-        st_user().Render("◆")
-      } else if i >= start && i < start + len {
-        "┃"
-      } else {
-        st_faint().Render("│")
-      }
+      let on = i >= start && i < start + len
+      // 서브에이전트는 드물고 찾기 쉬워야 하므로 프롬프트보다 앞선다.
+      // 표식이 손잡이와 겹치면 반전해 지금 위치를 알아볼 수 있게 한다.
+      let cell = if agent_marks[i] {
+        st_agent().Reverse(on).Render("◈")
+      } else if marks[i] {
+        st_user().Reverse(on).Render("◆")
+      } else if on { "┃" } else { st_faint().Render("│") }
       cells = cells.append(cell)
     }
     cells
+  }
+
+  /// 헤더 둘째 줄 맨 앞의 서브에이전트 수. 없으면 "".
+  fn agent_count(self: Ref<Self>) -> string {
+    let n = self.agents().length()
+    if n == 0 { return "" }
+    " " + st_agent().Reverse(true).Render(f" ◈ Subagents {n} ")
   }
 
   /// 헤더 둘째 줄: 브랜치, 폴더, 메시지/프롬프트 수

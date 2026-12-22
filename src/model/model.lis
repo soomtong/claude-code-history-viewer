@@ -36,10 +36,47 @@ pub struct BtwCall {
   pub is_error: bool,
 }
 
+/// 서브에이전트의 진행 상태 (docs/decisions/0032)
+pub enum AgentState {
+  /// 대화 파일을 찾지 못함
+  #[default]
+  Missing,
+  Running,
+  /// 끝났다는 기록 없이 멈춤
+  Idle,
+  Done,
+}
+
+/// 대화에서 서브에이전트를 부른 자리. no 와 state 는 화면에서 디스크 기록과 맞춰 채운다.
+pub struct AgentCall {
+  pub use_id: string,
+  pub kind: string,
+  pub description: string,
+  pub model: string,
+  pub no: int, // 목록에서의 번호 (0 이면 기록 없음)
+  pub state: AgentState,
+}
+
+/// 디스크에 있는 서브에이전트 대화 하나.
+pub struct SubAgent {
+  pub id: string,
+  pub path: string,
+  pub use_id: string, // 부른 도구 호출 id ("" 이면 모름)
+  pub kind: string,
+  pub description: string,
+  pub model: string,
+  pub depth: int, // 1 은 세션이 직접, 2 부터는 서브에이전트가 부른 것
+  pub started: string,
+  pub finished: bool,
+  pub mtime: int64,
+}
+
 pub enum Block {
   Text(string),
   Thinking(string),
   ToolUse { name: string, summary: string, code: Option<CodeChange> },
+  /// 서브에이전트 호출 (Agent, Task)
+  Agent(AgentCall),
   ToolResult { text: string, is_error: bool },
   Image,
   /// `<command-name>` 같은 메타 태그로 시작하는 user 텍스트
@@ -101,6 +138,15 @@ impl Message {
       Block.Btw { .. } => true,
       _ => false,
     })
+  }
+
+  /// 이 메시지가 부른 서브에이전트들
+  pub fn agent_calls(self) -> Slice<AgentCall> {
+    let mut out: Slice<AgentCall> = []
+    for b in self.blocks {
+      if let Block.Agent(c) = b { out = out.append(c) }
+    }
+    out
   }
 
   pub fn code_changes(self) -> Slice<CodeChange> {

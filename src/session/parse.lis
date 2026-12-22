@@ -77,6 +77,7 @@ const BTW_PLUGIN = "cc-plugin-btw"
 struct RawBlock {
   #[json("type")]
   kind: string,
+  id: Option<string>,
   text: Option<string>,
   thinking: Option<string>,
   name: Option<string>,
@@ -311,7 +312,6 @@ fn tool_summary(name: string, input: Map<string, Unknown>) -> string {
     "Grep" | "Glob" => "pattern",
     "WebFetch" => "url",
     "WebSearch" => "query",
-    "Agent" | "Task" => "description",
     "Skill" => "skill",
     _ => "",
   }
@@ -329,6 +329,18 @@ fn tool_summary(name: string, input: Map<string, Unknown>) -> string {
     if v != "" { return one_line(f"{k}={v}", 100) }
   }
   ""
+}
+
+fn agent_call(id: string, input: Map<string, Unknown>) -> model.AgentCall {
+  let given = str_of(input, "subagent_type")
+  let kind = if given == "" { "general-purpose" } else { given }
+  model.AgentCall {
+    use_id: id,
+    kind,
+    description: one_line(str_of(input, "description"), 80),
+    model: str_of(input, "model"),
+    ..,
+  }
 }
 
 fn code_change(
@@ -414,6 +426,7 @@ pub struct Conversation {
   index: mut Map<string, int>,
   assistant_ids: mut Map<string, bool>,
   meta_only: bool, // true 면 메시지 블록을 만들지 않고 목록 메타만 집계한다
+  pub sidechain: bool, // 서브에이전트 파일: 모든 줄이 isSidechain 이므로 거르지 않는다 (0032)
   pub unknown_types: mut Map<string, int>,
   pub unknown_blocks: mut Map<string, int>,
   pub broken: int,
@@ -488,6 +501,7 @@ impl Conversation {
       self.broken += 1
       return
     }
+    let hidden = ev.is_sidechain.unwrap_or(false) && !self.sidechain
     match ev.kind {
       "ai-title" => {
         if let Some(t) = ev.ai_title { self.ai_title = Some(t) }
@@ -503,7 +517,7 @@ impl Conversation {
       },
       "user" | "assistant" => (),
       "system" => {
-        if ev.is_sidechain.unwrap_or(false) { return }
+        if hidden { return }
         if let Some(row) = ev.plugin_row {
           self.add_btw(ev.uuid.unwrap_or(""), ev.timestamp.unwrap_or(""), row)
         }
@@ -516,7 +530,7 @@ impl Conversation {
         return
       },
     }
-    if ev.is_sidechain.unwrap_or(false) { return }
+    if hidden { return }
     let Some(msg) = ev.message else {
       return
     }
@@ -718,6 +732,13 @@ impl Conversation {
             "tool_use" => {
               let name = b.name.unwrap_or("")
               let input = b.input.unwrap_or_else(|| Map.new<string, Unknown>())
+              if name == "Agent" || name == "Task" {
+                blocks = blocks.append(model.Block.Agent(agent_call(
+                  b.id.unwrap_or(""),
+                  input,
+                )))
+                continue
+              }
               blocks = blocks.append(
                 model.Block.ToolUse {
                   name,

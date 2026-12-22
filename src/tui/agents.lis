@@ -1,0 +1,306 @@
+// 서브에이전트 (docs/decisions/0032): 본문의 띠 표식, 목록 모달(a), 하위 대화로 들어가고 나오기.
+import "go:charm.land/lipgloss/v2"
+import "go:github.com/charmbracelet/x/ansi"
+import "go:path/filepath"
+import "go:time"
+
+import "model"
+import "session"
+
+/// 띠의 머리. 본문 글은 두 칸 들여쓰므로 한 칸 뒤의 이 글자는 띠에만 나온다.
+const AGENT_MARK = " ◈ SUBAGENT"
+
+/// 본문에서 서브에이전트 띠가 놓인 줄
+pub struct AgentLine {
+  pub line: int,
+  pub use_id: string,
+}
+
+/// 하위 대화를 여는 동안 접어 둔 부모 대화와 보던 줄
+pub struct ParentView {
+  pub view: mut Ref<ConvView>,
+  pub y: int,
+}
+
+fn agent_state(a: model.SubAgent, now: int64) -> model.AgentState {
+  if a.finished { return model.AgentState.Done }
+  if now - a.mtime < LIVE_SECS as int64 { return model.AgentState.Running }
+  model.AgentState.Idle
+}
+
+fn state_text(s: model.AgentState) -> string {
+  match s {
+    model.AgentState.Missing => "- no record",
+    model.AgentState.Running => "● running",
+    model.AgentState.Idle => "○ idle",
+    model.AgentState.Done => "✓ done",
+  }
+}
+
+/// 본문의 띠: ` ◈ SUBAGENT 3 ` 배지, 설명, 종류와 모델, 오른쪽에 상태.
+/// 도구 토글과 상관없이 보인다. 오른쪽 TIME_ROOM 칸은 메시지 시각 자리로 비운다.
+fn render_agent(c: model.AgentCall, width: int) -> string {
+  let base = st_agent_band()
+  let w = max(width - TIME_ROOM, 10)
+  let no = if c.no > 0 { f" {c.no}" } else { "" }
+  let badge = st_agent().Reverse(true).Render(AGENT_MARK + no + " ")
+  let desc = if c.description == "" { "(설명 없음)" } else { c.description }
+  let mut about = c.kind
+  if c.model != "" { about += " · " + c.model }
+  let left = badge +
+  over(lipgloss.NewStyle().Bold(true), base).Render(" " + desc) +
+  over(st_faint(), base).Render("  " + about)
+  // 띠가 공백으로 끝나면 with_time 이 걷어 내므로 상태 글자로 끝낸다
+  let right = over(st_agent(), base).Render(state_text(c.state))
+  fit(left, right, w, base)
+}
+
+/// 메시지 하나의 렌더 조각에서 띠가 놓인 줄 (조각 안 줄 번호, 도구 호출 id)
+fn agent_lines_in(piece: string, m: model.Message) -> Slice<(int, string)> {
+  let calls = m.agent_calls()
+  let mut out = Slice.new<(int, string)>()
+  if calls.is_empty() { return out }
+  for (i, l) in piece.split("\n").enumerate() {
+    if out.length() >= calls.length() { break }
+    if ansi.Strip(l).starts_with(AGENT_MARK) {
+      out = out.append((i, calls[out.length()].use_id))
+    }
+  }
+  out
+}
+
+/// 대화에 속한 서브에이전트. 세션이면 디렉터리 전체(중첩, 연결 정보 없는 것 포함),
+/// 서브에이전트 대화면 그 대화가 직접 부른 것만.
+fn agents_of(
+  path: string,
+  messages: Slice<model.Message>,
+) -> Slice<model.SubAgent> {
+  let all = session.list_agents(session.agents_dir(path))
+  if !session.is_agent_path(path) { return all }
+  let mut called = Map.new<string, bool>()
+  for m in messages {
+    for c in m.agent_calls() {
+      called[c.use_id] = true
+    }
+  }
+  all.filter(|a| a.use_id != "" && called.get(a.use_id).is_some())
+}
+
+/// 띠의 모양을 정하는 값들. 같으면 다시 그리지 않는다.
+fn agents_sig(agents: Slice<model.SubAgent>, now: int64) -> string {
+  agents
+    .map(
+      |a| f"{a.id}|{a.use_id}|{a.description}|{state_text(agent_state(a, now))}",
+    )
+    .join("\n")
+}
+
+impl App {
+  pub fn agents(self: Ref<Self>) -> Slice<model.SubAgent> {
+    self.open.map_or([], |c| c.agents)
+  }
+
+  pub fn agent_lines(self: Ref<Self>) -> Slice<AgentLine> {
+    self.open.map_or([], |c| c.agent_lines)
+  }
+
+  /// 서브에이전트 대화를 보고 있는지
+  pub fn in_agent(self: Ref<Self>) -> bool {
+    session.is_agent_path(self.current().path)
+  }
+
+  /// 메시지의 서브에이전트 호출에 번호, 종류, 상태를 채운다
+  fn resolve_agents(self: Ref<Self>, m: model.Message) -> model.Message {
+    if m.agent_calls().is_empty() { return m }
+    let agents = self.agents()
+    let now = time.Now().Unix()
+    let blocks = m.blocks.map(|b| {
+      let model.Block.Agent(c) = b else {
+        return b
+      }
+      for (i, a) in agents.enumerate() {
+        if a.use_id == "" || a.use_id != c.use_id { continue }
+        let kind = if a.kind != "" { a.kind } else { c.kind }
+        let name = if a.model != "" { a.model } else { c.model }
+        return model.Block.Agent(
+          model.AgentCall {
+            no: i + 1,
+            kind,
+            model: name,
+            state: agent_state(a, now),
+            ..c,
+          },
+        )
+      }
+      b
+    })
+    model.Message { blocks, ..m }
+  }
+
+  /// 디스크의 서브에이전트 목록을 다시 읽고, 띠가 달라지면 다시 그린다.
+  pub fn refresh_agents(self: mut Ref<Self>) {
+    let Some(c) = self.open else {
+      return
+    }
+    let now = time.Now().Unix()
+    let agents = agents_of(c.session.path, c.conv.messages)
+    let sig = agents_sig(agents, now)
+    let appeared = c.agents.is_empty() && !agents.is_empty()
+    c.agents = agents
+    if sig == c.agents_sig { return }
+    c.agents_sig = sig
+    // 처음 생긴 subagents 디렉터리는 이제부터 감시한다
+    if appeared { self.notify_dirs() }
+    let stick = c.follow && self.vp.AtBottom()
+    self.relayout_with(stick)
+  }
+
+  /// a: 목록 모달. 화면에 보이는(없으면 바로 위의) 띠를 골라 둔다.
+  fn ask_agents(self: mut Ref<Self>) {
+    let agents = self.agents()
+    if agents.is_empty() {
+      self.notify("No subagents in this conversation")
+      return
+    }
+    let y = self.vp.YOffset()
+    let mut use_id = ""
+    for l in self.agent_lines() {
+      if l.line >= y + self.vp_height() { break }
+      use_id = l.use_id
+      if l.line >= y { break }
+    }
+    let mut cursor = 0
+    for (i, a) in agents.enumerate() {
+      if use_id != "" && a.use_id == use_id { cursor = i }
+    }
+    self.mode = Mode.Agents { cursor }
+  }
+
+  fn on_agents_key(self: mut Ref<Self>, cursor: int, k: string) {
+    let agents = self.agents()
+    if let Some(n) = nav_of(k) {
+      self.move_agent(cursor, nav_delta(n, self.agent_rows(), agents.length()))
+      return
+    }
+    match k {
+      "enter" | "l" | "right" => {
+        self.mode = Mode.Normal
+        if let Some(a) = agents.get(cursor) { self.open_agent(a) }
+      },
+      "esc" | "a" | "q" | "h" | "left" => self.mode = Mode.Normal,
+      _ => (),
+    }
+  }
+
+  pub fn move_agent(self: mut Ref<Self>, cursor: int, delta: int) {
+    let last = max(self.agents().length() - 1, 0)
+    self.mode = Mode.Agents { cursor: min(max(cursor + delta, 0), last) }
+  }
+
+  /// 서브에이전트 대화를 연다. 지금 대화는 보던 위치와 함께 접어 둔다.
+  pub fn open_agent(self: mut Ref<Self>, a: model.SubAgent) {
+    let Some(parent) = self.open else {
+      return
+    }
+    let y = self.vp.YOffset()
+    let mut stack = self.parents
+    match session.load_meta(a.path) {
+      Ok(s) => self.open_session(s),
+      Err(e) => {
+        self.notify(f"Open failed: {e}")
+        return
+      },
+    }
+    // 읽기에 실패하면 open_session 이 지금 대화를 그대로 둔다
+    if self.current().path != a.path { return }
+    let mut entry = ParentView { view: parent, y }
+    stack = stack.append(entry)
+    self.parents = stack
+  }
+
+  /// 본문 line 줄이 띠면 그 서브에이전트를 연다
+  fn open_agent_at(self: mut Ref<Self>, line: int) {
+    let Some(l) = self.agent_lines().find(|l| l.line == line) else {
+      return
+    }
+    match self.agents().find(|a| a.use_id != "" && a.use_id == l.use_id) {
+      Some(a) => self.open_agent(a),
+      None => self.notify("No record of this subagent"),
+    }
+  }
+
+  /// 부모 대화의 보던 위치로 돌아간다. 부모가 없으면 false.
+  fn back_to_parent(self: mut Ref<Self>) -> bool {
+    let n = self.parents.length()
+    if n == 0 { return false }
+    let mut p = self.parents[n - 1]
+    self.parents = self.parents[..n - 1].clone()
+    self.open = Some(p.view)
+    self.cache = Map.new<string, string>()
+    self.status = ""
+    self.vp.SetContent(p.view.content)
+    self.vp.SetYOffset(p.y)
+    self.relayout()
+    // 하위 대화를 보는 동안 쌓인 줄을 따라잡는다
+    self.refresh_conv()
+    self.refresh_agents()
+    self.notify_dirs()
+    true
+  }
+
+  /// 목록 모달에 한 번에 보이는 항목 수
+  fn agent_rows(self: Ref<Self>) -> int {
+    max(min(self.agents().length(), self.height - 4), 1)
+  }
+
+  pub fn view_agents(self: Ref<Self>, cursor: int) -> string {
+    let agents = self.agents()
+    let w = max(min(self.width - 8, 110), 16)
+    let h = self.agent_rows()
+    let top = min(max(cursor - h / 2, 0), max(agents.length() - h, 0))
+    let now = time.Now().Unix()
+    let mut lines = Slice.new<string>()
+    for i in top..min(top + h, agents.length()) {
+      let a = agents[i]
+      let on = i == cursor
+      let base = if on { st_sel_row() } else { lipgloss.NewStyle() }
+      let faint = over(st_faint(), base)
+      let lead = if on {
+        over(st_agent(), base).Render("┃ ")
+      } else {
+        base.Render("  ")
+      }
+      // 서브에이전트가 부른 것은 ↳ 로 구분한다
+      let nest = if a.depth > 1 { "↳ " } else { "" }
+      let desc = if a.description == "" { a.id } else { a.description }
+      let title = lipgloss.NewStyle().Bold(on)
+      let mut about = a.kind
+      if a.model != "" { about += " · " + a.model }
+      let left = lead + faint.Render(f"{i + 1}. ") +
+      over(title, base).Render(nest + desc) +
+      faint.Render("  " + about)
+      let right = over(st_agent(), base).Render(state_text(agent_state(a, now))) +
+      faint.Render(" " + fmt_time(a.started, true))
+      lines = lines.append(fit(left, right, w, base))
+    }
+    let hints = [
+      [hint("Open", "enter"), hint("Move", "j k")],
+      [hint("Close", "esc")],
+    ]
+    framed_box(
+      "◈ 서브에이전트",
+      lines,
+      w,
+      hints,
+      f"{cursor + 1}/{agents.length()}",
+      st_agent(),
+    )
+  }
+
+  /// 바뀐 파일이 지금 대화나 그 서브에이전트의 것인지
+  fn touches_agents(self: Ref<Self>, path: string) -> bool {
+    if !self.has_conv() { return false }
+    let cur = self.current().path
+    path == cur || filepath.Dir(path) == session.agents_dir(cur)
+  }
+}

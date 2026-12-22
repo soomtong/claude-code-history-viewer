@@ -60,6 +60,7 @@ pub struct App {
   pub filter: string,
   // 대화: 열어 둔 세션의 상태(open)와, 세션이 바뀌어도 유지되는 보기 설정
   pub open: Option<mut Ref<ConvView>>,
+  pub parents: mut Slice<mut ParentView>, // 서브에이전트 대화로 들어온 길 (0032)
   vp: mut Ref<shim.Viewport>,
   pub toggles: Toggles,
   pub role: RoleFilter,
@@ -89,6 +90,7 @@ pub fn new_app(opts: Options) -> mut App {
     sessions: [],
     rows: [],
     open: None,
+    parents: [],
     vp: shim.NewViewport(80, 22),
     input: shim.NewTextInput(),
     toggles: Toggles { .. },
@@ -207,6 +209,7 @@ impl App {
     if self.too_small() { return self.view_too_small() }
     let modal = match self.mode {
       Mode.Help { top } => self.view_help(top),
+      Mode.Agents { cursor } => self.view_agents(cursor),
       Mode.ConfirmDelete(plan) => self.view_modal(plan),
       Mode.Rename(r) => self.view_rename(r),
       Mode.Normal | Mode.Filter | Mode.Search => "",
@@ -261,6 +264,10 @@ impl App {
     match self.mode {
       Mode.Help { top } => {
         self.on_help_key(top, k)
+        None
+      },
+      Mode.Agents { cursor } => {
+        self.on_agents_key(cursor, k)
         None
       },
       Mode.ConfirmDelete(plan) => {

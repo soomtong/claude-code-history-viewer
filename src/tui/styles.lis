@@ -68,6 +68,16 @@ pub fn st_btw() -> lipgloss.Style {
   fg("91", "141")
 }
 
+/// 서브에이전트 표식 (0032). 배지는 reverse 라 색이 꺼져도 띠로 보인다.
+pub fn st_agent() -> lipgloss.Style {
+  fg("94", "220").Bold(true)
+}
+
+/// 서브에이전트 띠의 바탕
+pub fn st_agent_band() -> lipgloss.Style {
+  lipgloss.NewStyle().Background(shim.Adaptive("229", "58"))
+}
+
 pub fn st_tool() -> lipgloss.Style {
   fg("30", "109")
 }

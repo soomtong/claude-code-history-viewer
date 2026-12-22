@@ -11,7 +11,7 @@ fixture 는 그 구조를 흉내 낸 합성 데이터다: `fixtures/basic.jsonl`
 
 - 대화 줄은 `type=user|assistant` 만. `api-request-blob` 처럼 `message` 키가 있는 다른 type 도 무시한다.
   알려진 비대화 type 목록 외의 type 은 `unknown_types` 로 집계한다.
-- `isSidechain=true` 줄은 건너뛴다. 서브에이전트(`<id>/subagents/`)는 1차 비표시.
+- `isSidechain=true` 줄은 건너뛴다. 서브에이전트(`<id>/subagents/`)는 1차 비표시. 이후 0032 에서 따로 연다.
 - 제목: `custom-title.customTitle` > `ai-title.aiTitle` (둘 다 마지막 값) > 첫 사용자 프롬프트(한 줄로 접고 80룬).
 - assistant 줄은 `message.id` 기준으로 하나의 Message 로 병합(블록 순서 유지). id 가 없으면 줄 uuid.
 - 사용자 프롬프트: user 줄이고 `isMeta` 가 아니며, string content 이거나 text 블록 중 메타 태그로 시작하지 않는 것이 있을 때.

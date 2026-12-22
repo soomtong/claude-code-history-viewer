@@ -173,7 +173,8 @@ impl App {
     }
   }
 
-  /// 버튼을 놓음: 선택을 확정한다. 움직이지 않았으면(그냥 클릭) 선택을 지운다.
+  /// 버튼을 놓음: 선택을 확정한다. 움직이지 않았으면(그냥 클릭) 선택을 지우고,
+  /// 누른 곳이 서브에이전트 띠면 그 대화를 연다 (0032).
   pub fn on_release(self: mut Ref<Self>) {
     let Some(s) = self.selection() else {
       return
@@ -187,6 +188,7 @@ impl App {
     } else {
       None
     }
+    if !s.moved { self.open_agent_at(s.anchor.line) }
   }
 
   /// 선택된 글자. 선택이 없으면 "".
