@@ -1,0 +1,159 @@
+import "go:github.com/charmbracelet/x/ansi"
+import "go:github.com/soomtong/claude-code-history-viewer/shim"
+import "go:os"
+import "go:path/filepath"
+import "go:strings"
+
+import "session"
+
+const SID_ORIGIN = "11111111-aaaa-4bbb-8ccc-000000000001"
+
+const SID_FORK = "11111111-aaaa-4bbb-8ccc-000000000002"
+
+const SID_CLEAR = "11111111-aaaa-4bbb-8ccc-000000000003"
+
+fn fork_path(root: string, id: string) -> string {
+  filepath.Join(root, session.encode_path("/work/ag"), id + ".jsonl")
+}
+
+/// lineage: (via, id) 목록
+fn lineage_line(own: string, lineage: Slice<(string, string)>) -> string {
+  let items = lineage.map(|p| {
+    let (via, id) = p
+    fill_in("{'type':'claude_code_session','id':'$id','via':'$via'}", [
+      ("id", id),
+      ("via", via),
+    ])
+  })
+  let line = fill_in(
+    "{'type':'derived-from','v':1,'sessionId':'$own','sessions':[$items]}",
+    [("own", own), ("items", items.join(","))],
+  )
+  strings.ReplaceAll(line, "'", "\"") + "\n"
+}
+
+fn shared_lines() -> string {
+  say_line("u1", "00:00", false, "공통 질문") +
+  text_line("a1", "00:10", false, "공통 답")
+}
+
+/// 원본, 포크, 포크에서 clear 로 이어진 세션
+fn put_forks(root: string) {
+  put_text(
+    fork_path(root, SID_ORIGIN),
+    shared_lines() + say_line("u2", "01:00", false, "원본의 다음 질문"),
+  )
+  put_text(
+    fork_path(root, SID_FORK),
+    lineage_line(SID_FORK, [
+      ("clear", "11111111-aaaa-4bbb-8ccc-000000000009"),
+      ("fork", SID_ORIGIN),
+    ]) +
+    shared_lines() +
+    text_line("a9", "02:00", false, "포크의 새 답"),
+  )
+  put_text(
+    fork_path(root, SID_CLEAR),
+    lineage_line(SID_CLEAR, [("clear", SID_FORK), ("fork", SID_ORIGIN)]) +
+    say_line("c1", "03:00", false, "새로 시작"),
+  )
+}
+
+fn fork_app(root: string) -> mut App {
+  let mut o = opts(root)
+  o.cwd = "/work/ag"
+  let mut app = new_app(o)
+  let _ = app.Update(shim.WindowSize(110, 30))
+  app
+}
+
+fn plain(app: mut Ref<mut App>) -> string {
+  ansi.Strip(app.frame())
+}
+
+fn line_with(s: string, text: string) -> int {
+  for (i, l) in s.split("\n").enumerate() {
+    if l.contains(text) { return i }
+  }
+  -1
+}
+
+#[test("목록은 실제로 메시지를 물려받은 포크에만 표식을 붙인다")]
+fn fork_list_mark() {
+  let root = make_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  put_forks(root)
+  let mut app = fork_app(root)
+  let marked = app.sessions.filter(|s| s.forked_from.is_some()).map(|s| s.id)
+  assert marked.equals([SID_FORK])
+  assert strings.Count(plain(&app), "⑂ Fork") == 1
+  assert ansi.StringWidth(FORK_MARK) == 1
+}
+
+#[test("물려받은 메시지 뒤에 구분선이 한 번 나오고 O 로 원본을 연다")]
+fn fork_divider_and_origin() {
+  let root = make_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  put_forks(root)
+  let mut app = fork_app(root)
+  app.open_path(fork_path(root, SID_FORK))
+  let s = plain(&app)
+  assert s.contains(" ⑂ Fork ")
+  assert s.contains("Original O")
+  assert strings.Count(s, "Forked here") == 1
+  let at = line_with(s, "Forked here")
+  assert line_with(s, "공통 답") < at
+  assert at < line_with(s, "포크의 새 답")
+  press(&app, ["O"])
+  assert app.current().id == SID_ORIGIN
+  assert !plain(&app).contains("Forked here")
+  press(&app, ["O"])
+  assert app.current().id == SID_ORIGIN
+  assert app.status == "Not a forked session"
+}
+
+#[test("원본 파일이 없으면 표식은 남고 구분선은 없으며 O 는 안내만 한다")]
+fn fork_origin_missing() {
+  let root = make_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  put_text(
+    fork_path(root, SID_FORK),
+    shared_lines() + lineage_line(SID_FORK, [("fork", SID_ORIGIN)]),
+  )
+  let mut app = fork_app(root)
+  app.open_path(fork_path(root, SID_FORK))
+  assert app.is_fork()
+  assert !plain(&app).contains("Forked here")
+  press(&app, ["O"])
+  assert app.current().id == SID_FORK
+  assert app.status.contains("not found")
+}
+
+#[test("열어 둔 동안 기록과 새 메시지가 붙으면 표식과 구분선이 생긴다")]
+fn fork_live() {
+  let root = make_root()
+  defer {
+    let _ = os.RemoveAll(root)
+  }
+  put_forks(root)
+  let path = fork_path(root, SID_FORK)
+  put_text(path, shared_lines())
+  let mut app = fork_app(root)
+  app.open_path(path)
+  assert !app.is_fork()
+  put_text(
+    path,
+    shared_lines() + lineage_line(SID_FORK, [("fork", SID_ORIGIN)]) +
+    text_line("a9", "02:00", false, "포크의 새 답"),
+  )
+  let _ = app.Update(FilesChanged { paths: [path] })
+  assert app.is_fork()
+  assert plain(&app).contains("Forked here")
+  assert app.sessions.any(|s| s.id == SID_FORK && s.forked_from.is_some())
+}

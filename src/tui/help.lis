@@ -85,7 +85,7 @@ fn help_sections() -> Slice<HelpSection> {
         hk("P", "디버그 표시"),
         hk("F", "follow (새 메시지)"),
         hk("a", "서브에이전트"),
-        hk("o", "이어진 세션 열기"),
+        hk("o O", "이어진 / 포크 원본 세션"),
         hk("R", "제목 변경"),
         hk("D", "삭제"),
         hk("drag y", "본문 선택 / 선택 복사"),

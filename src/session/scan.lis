@@ -171,6 +171,7 @@ pub fn build_session(
     size,
     mtime,
     continued_in: conv.continued_in,
+    forked_from: None,
   }
 }
 
@@ -187,7 +188,10 @@ pub fn load_meta(path: string) -> Result<model.Session, error> {
   while scanner.Scan() {
     conv.add_line(scanner.Text())
   }
-  let s = build_session(path, info.Size(), info.ModTime().Unix(), &conv)
+  let s = model.Session {
+    forked_from: fork_origin(path, &conv),
+    ..build_session(path, info.Size(), info.ModTime().Unix(), &conv),
+  }
   if conv.sidechain {
     let title = agent_description(path)
     if title != "" { return Ok(model.Session { title, ..s }) }

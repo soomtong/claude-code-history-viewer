@@ -35,10 +35,17 @@ struct RawEvent {
   custom_title: Option<string>,
   #[json("continuedInSessionId")]
   continued_in: Option<string>,
+  #[json("sessionId")]
+  session_id: Option<string>,
+  sessions: Option<Slice<RawLineage>>,
   message: Option<RawMessage>,
   #[json("pluginRow")]
   plugin_row: Option<RawPluginRow>,
 }
+
+/// `derived-from` 줄의 계보 한 칸 (0033)
+#[json]
+struct RawLineage { id: Option<string>, via: Option<string> }
 
 /// 플러그인이 남긴 system 줄의 `pluginRow`. data 모양은 플러그인마다 달라 나중에 푼다.
 #[json]
@@ -126,7 +133,7 @@ fn known_type(kind: string) -> bool {
     "api-request-shape" |
     "atis-latch" |
     "cost-state" => true,
-    "pr-link" | "agent-name" | "continued-in" | "summary" => true,
+    "pr-link" | "agent-name" | "continued-in" | "derived-from" | "summary" => true,
     _ => false,
   }
 }
@@ -441,6 +448,9 @@ pub struct Conversation {
   pub updated: string,
   pub prompt_count: int,
   pub continued_in: Option<string>,
+  pub fork_of: Option<string>, // 계보에 있는 가장 가까운 포크 원본 id (0033)
+  pub fork_cleared: bool, // 계보에 clear 도 있어 fork_of 가 직접 원본인지 확인이 필요함
+  pub first_id: string, // 첫 대화 줄의 메시지 id. 포크는 원본의 것을 그대로 물려받는다
   btw_seen: mut Map<string, int>, // btw 대화 id 별로 이미 블록으로 만든 곁질문 수
 }
 
@@ -515,6 +525,10 @@ impl Conversation {
         if let Some(id) = ev.continued_in { self.continued_in = Some(id) }
         return
       },
+      "derived-from" => {
+        self.add_lineage(ev.session_id.unwrap_or(""), ev.sessions.unwrap_or([]))
+        return
+      },
       "user" | "assistant" => (),
       "system" => {
         if hidden { return }
@@ -542,6 +556,13 @@ impl Conversation {
     if self.cwd == "" && ev.kind == "user" { self.cwd = ev.cwd.unwrap_or("") }
     if let Some(b) = ev.git_branch { if b != "" { self.git_branch = b } }
     let uuid = ev.uuid.unwrap_or("")
+    if self.first_id == "" {
+      self.first_id = if ev.kind == "user" {
+        uuid
+      } else {
+        msg.id.unwrap_or(uuid)
+      }
+    }
     if ev.kind == "user" {
       if ev.is_compact_summary.unwrap_or(false) {
         self.add_compact(uuid, ts, msg.content)
@@ -551,6 +572,21 @@ impl Conversation {
     } else {
       let id = msg.id.unwrap_or(uuid)
       self.add_assistant(id, ts, msg.content)
+    }
+  }
+
+  /// `derived-from` 은 줄마다 계보 전체를 담으므로 마지막 줄이 앞의 것을 대신한다 (0033).
+  fn add_lineage(self: mut Ref<Self>, own: string, sessions: Slice<RawLineage>) {
+    self.fork_of = None
+    self.fork_cleared = false
+    for s in sessions {
+      let id = s.id.unwrap_or("")
+      if id == "" || id == own { continue }
+      match s.via.unwrap_or("") {
+        "fork" => self.fork_of = Some(id),
+        "clear" => self.fork_cleared = true,
+        _ => (),
+      }
     }
   }
 

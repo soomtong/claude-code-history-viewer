@@ -393,7 +393,12 @@ impl App {
           let right = over(st_faint(), base).Render(
             short_time(list_time(s), now) + " ",
           )
-          fit(lead + st.Render(title), right, self.width, base)
+          let fork = if s.forked_from.is_some() {
+            over(st_fork(), base).Render(FORK_MARK + " Fork") + base.Render(" ")
+          } else {
+            ""
+          }
+          fit(lead + fork + st.Render(title), right, self.width, base)
         } else {
           let meta = over(st_faint(), base).Render(session_meta(s, all_mode))
           fit(lead + meta, "", self.width, base)

@@ -35,6 +35,8 @@ pub struct ConvView {
   agents_sig: string,
   own_use_id: string, // 이 대화를 부른 도구 호출 id (세션이면 "")
   pub agent_lines: Slice<AgentLine>, // 본문에서 서브에이전트 띠가 놓인 줄
+  fork_seen: string, // 원본을 구할 때 본 계보의 포크 id (0033)
+  pub inherited: int, // 포크가 원본에서 물려받은 앞쪽 메시지 수
   pub sel: Option<Selection>, // 본문 드래그 선택 (0028)
 }
 
@@ -62,6 +64,7 @@ fn load_conv(s: model.Session, follow: bool) -> Result<mut Ref<ConvView>, error>
     announced_next,
     ..,
   }
+  view.resolve_fork()
   Ok(&view)
 }
 
@@ -248,6 +251,7 @@ impl App {
       "a" => self.ask_agents(),
       "F" => self.toggle_follow(),
       "o" => self.open_continued(),
+      "O" => self.open_origin(),
       "r" => {
         self.role = self.role.next()
         self.view_changed(f"Role: {self.role.label()}")
@@ -384,7 +388,8 @@ impl App {
       let flags = self.flag_text()
       let right = if flags == "" { "" } else { st_faint().Render(flags + " ") }
       out = out.append(fit(
-        self.agent_count() + st_faint().Render(" " + self.conv_meta()),
+        self.fork_badge() + self.agent_count() +
+        st_faint().Render(" " + self.conv_meta()),
         right,
         self.width,
         lipgloss.NewStyle(),
@@ -405,6 +410,7 @@ impl App {
       if !self.agents().is_empty() {
         keys = keys.append([hint("Subagents", "a")])
       }
+      if self.is_fork() { keys = keys.append([hint("Original", "O")]) }
       keys.append(
         [
           label("Move"),

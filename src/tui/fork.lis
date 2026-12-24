@@ -1,0 +1,50 @@
+// 포크된 세션 (docs/decisions/0033): 표식, 갈라진 자리 구분선, 원본 열기(O).
+import "session"
+
+/// 포크 표식. 목록 제목 앞, 헤더 배지, 본문 구분선에 쓴다.
+pub const FORK_MARK = "⑂"
+
+/// 구분선 글. 시간 구분선과 겹치면 한 줄에 함께 적는다.
+fn fork_label(gap: string) -> string {
+  let text = FORK_MARK + " Forked here"
+  if gap == "" { text } else { text + " · " + gap }
+}
+
+impl ConvView {
+  /// 계보 기록이 바뀌었을 때 원본과 물려받은 메시지 수를 다시 구한다 (원본 파일을 읽는다).
+  fn resolve_fork(self: mut Ref<Self>) {
+    self.fork_seen = self.conv.fork_of.unwrap_or("")
+    let origin = session.fork_origin(self.session.path, &self.conv)
+    self.session.forked_from = origin
+    self.inherited = origin.map_or(0, |id| session.inherited_count(
+      self.session.path,
+      id,
+      &self.conv,
+    ))
+  }
+}
+
+impl App {
+  /// 지금 대화가 포크된 세션인지
+  pub fn is_fork(self: Ref<Self>) -> bool {
+    self.current().forked_from.is_some()
+  }
+
+  /// O: 포크의 원본 세션을 연다.
+  pub fn open_origin(self: mut Ref<Self>) {
+    let Some(id) = self.current().forked_from else {
+      self.notify("Not a forked session")
+      return
+    }
+    match session.find_session(self.opts.root, id) {
+      Some(p) => self.open_path(p),
+      None => self.notify(f"Original session file not found: {id}"),
+    }
+  }
+
+  /// 헤더 둘째 줄의 포크 배지. 포크가 아니면 "".
+  fn fork_badge(self: Ref<Self>) -> string {
+    if !self.is_fork() { return "" }
+    " " + st_fork().Reverse(true).Render(f" {FORK_MARK} Fork ")
+  }
+}

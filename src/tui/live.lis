@@ -75,12 +75,17 @@ impl App {
     if let Some(c) = self.open {
       if c.session.path == path {
         let info = os.Stat(path).ok()?
-        return Some(session.build_session(
-          path,
-          info.Size(),
-          info.ModTime().Unix(),
-          &c.conv,
-        ))
+        return Some(
+          model.Session {
+            forked_from: c.session.forked_from,
+            ..session.build_session(
+              path,
+              info.Size(),
+              info.ModTime().Unix(),
+              &c.conv,
+            ),
+          },
+        )
       }
     }
     session.load_meta(path).ok()
@@ -101,6 +106,9 @@ impl App {
       },
     }
     if read.added == 0 && !read.reset { return }
+    if read.reset || c.conv.fork_of.unwrap_or("") != c.fork_seen {
+      c.resolve_fork()
+    }
     if c.follow && at_bottom {
       self.relayout_with(true)
       c.new_count = 0

@@ -291,9 +291,13 @@ pub fn header_rule(width: int) -> string {
 
 /// ─── label ─── 가운데 정렬 구분선
 pub fn divider(label: string, width: int) -> string {
+  divider_in(label, width, st_faint())
+}
+
+fn divider_in(label: string, width: int, st: lipgloss.Style) -> string {
   let text = f" {label} "
   let side = max((width - ansi.StringWidth(text)) / 2, 2)
-  st_faint().Render(
+  st.Render(
     strings.Repeat("─", side) + text +
     strings.Repeat("─", max(width - side - ansi.StringWidth(text), 2)),
   )

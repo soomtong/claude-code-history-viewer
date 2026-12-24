@@ -178,4 +178,5 @@ pub struct Session {
   pub size: int64,
   pub mtime: int64, // 파일 mtime (unix 초)
   pub continued_in: Option<string>,
+  pub forked_from: Option<string>, // 포크면 원본 세션 id (0033)
 }

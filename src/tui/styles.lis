@@ -73,6 +73,11 @@ pub fn st_agent() -> lipgloss.Style {
   fg("94", "220").Bold(true)
 }
 
+/// 포크 표식과 갈라진 자리 구분선 (0033)
+pub fn st_fork() -> lipgloss.Style {
+  fg("30", "80").Bold(true)
+}
+
 /// 서브에이전트 띠의 바탕
 pub fn st_agent_band() -> lipgloss.Style {
   lipgloss.NewStyle().Background(shim.Adaptive("229", "58"))

@@ -53,10 +53,10 @@ fn join_pieces(pieces: Slice<string>, tight: Slice<bool>) -> string {
   parts.join("")
 }
 
-/// 시간 구분선이 있으면 조각 앞에 붙인다.
-fn with_divider(piece: string, label: string, width: int) -> string {
-  if label == "" { return piece }
-  divider(label, width) + "\n\n" + piece
+/// 구분선(시간, 포크)이 있으면 조각 앞에 붙인다.
+fn with_divider(piece: string, line: string) -> string {
+  if line == "" { return piece }
+  line + "\n\n" + piece
 }
 
 fn total_lines(spans: Slice<Span>) -> int {
@@ -135,20 +135,29 @@ impl App {
     let mut seps = Slice.new<string>()
     let mut prev_time = ""
     let messages = c.conv.messages
+    let mut forked = c.inherited == 0
     for (i, m) in messages.enumerate() {
       if !is_visible(m, self.toggles, self.role) { continue }
       let (r, f) = self.piece(i, m, width, false)
-      let sep = if m.is_prompt && !msgs.is_empty() {
+      let gap = if m.is_prompt && !msgs.is_empty() {
         time_gap_label(prev_time, m.time)
       } else {
         ""
       }
+      // 물려받은 메시지가 끝나고 처음 보이는 메시지 앞에 한 번 긋는다 (0033)
+      let fork_here = !forked && i >= c.inherited
+      if fork_here { forked = true }
+      let sep = if fork_here {
+        divider_in(fork_label(gap), width, st_fork())
+      } else if gap != "" { divider(gap, width) } else { "" }
       if m.time != "" { prev_time = m.time }
       msgs = msgs.append(i)
       prompts = prompts.append(m.is_prompt)
-      pieces = pieces.append(with_divider(r, sep, width))
+      pieces = pieces.append(with_divider(r, sep))
       full = full.append(f)
-      tight = tight.append(msgs.length() > 1 && attaches_to_previous(m))
+      tight = tight.append(
+        msgs.length() > 1 && !fork_here && attaches_to_previous(m),
+      )
       seps = seps.append(sep)
     }
     let mut spans = layout_spans(msgs, prompts, pieces, full, tight)
@@ -160,7 +169,7 @@ impl App {
     for (k, s) in spans.enumerate() {
       if s.full || s.start + s.lines < lo || s.start > hi { continue }
       let (r, _) = self.piece(s.msg, messages[s.msg], width, true)
-      pieces[k] = with_divider(r, seps[k], width)
+      pieces[k] = with_divider(r, seps[k])
       full[k] = true
       changed = true
     }
